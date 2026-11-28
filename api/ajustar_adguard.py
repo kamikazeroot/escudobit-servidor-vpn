@@ -3,7 +3,7 @@
 
 - Listas: AdGuard DNS filter + HaGeZi Pro (anuncios y rastreadores, pocos falsos positivos)
   + HaGeZi Threat Intelligence (estafas y virus) + la lista propia de webs de estafa.
-- Bloquea también el formulario de consentimiento de anuncios de Google (como hace NextDNS).
+- Bloquea también el formulario de consentimiento de anuncios de Google y el rastreador Adjust (como NextDNS).
 - DNS cifrado (DoH) para el escudo de la app: Caddy pone el HTTPS y se lo pasa por dentro.
 - Privacidad: sin registro de consultas y con las IP anonimizadas. Solo quedan totales.
 
@@ -23,6 +23,7 @@ FILTERS = [
 ]
 USER_RULES = [
     "||fundingchoicesmessages.google.com^",
+    "||adjust.com^",  # rastreador de campañas (HaGeZi lo deja pasar; NextDNS lo bloquea)
 ]
 
 
