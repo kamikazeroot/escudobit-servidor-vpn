@@ -2,7 +2,8 @@
 """Deja AdGuard Home del servidor como lo necesita TuEscudo. Se puede repetir sin miedo.
 
 - Listas: AdGuard DNS filter + HaGeZi Pro (anuncios y rastreadores, pocos falsos positivos)
-  + HaGeZi Threat Intelligence (estafas y virus) + la lista propia de webs de estafa.
+  + HaGeZi Threat Intelligence (estafas y virus) + la lista propia de webs de estafa
+  + los avisos de la comunidad (webs de estafa que han avisado varios usuarios).
 - Bloquea también el formulario de consentimiento de anuncios de Google y el rastreador Adjust (como NextDNS).
 - DNS cifrado (DoH) para el escudo de la app: Caddy pone el HTTPS y se lo pasa por dentro.
 - Privacidad: sin registro de consultas y con las IP anonimizadas. Solo quedan totales.
@@ -15,11 +16,14 @@ import sys
 import yaml
 
 LISTS_URL = "https://kamikazeroot.github.io/escudobit-listas/v1/blacklist.txt"
+COMMUNITY_URL = "http://127.0.0.1:8080/v1/comunidad-adguard.txt"
 FILTERS = [
     ("AdGuard DNS filter", "https://adguardteam.github.io/HostlistsRegistry/assets/filter_1.txt"),
     ("HaGeZi Pro (anuncios y rastreadores)", "https://adguardteam.github.io/HostlistsRegistry/assets/filter_48.txt"),
     ("HaGeZi Threat Intelligence (estafas y virus)", "https://adguardteam.github.io/HostlistsRegistry/assets/filter_44.txt"),
     ("EscudoBit - webs de estafa", LISTS_URL),
+    # Webs de estafa que han avisado varios usuarios de TuEscudo (la API la sirve por dentro de la máquina).
+    ("TuEscudo - avisos de la comunidad", COMMUNITY_URL),
 ]
 USER_RULES = [
     "||fundingchoicesmessages.google.com^",

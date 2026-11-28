@@ -120,7 +120,7 @@ python3 "$DIR/api/ajustar_adguard.py"
 
 say "API de alta"
 mkdir -p /opt/escudobit /etc/escudobit /var/lib/escudobit
-cp "$DIR/api/escudobit_api.py" /opt/escudobit/
+cp "$DIR/api/escudobit_api.py" "$DIR/api/escudobit_comunidad.py" /opt/escudobit/
 if [ ! -f /etc/escudobit/api.env ]; then
   cat > /etc/escudobit/api.env <<EOF
 LISTEN=127.0.0.1:8080

@@ -26,6 +26,14 @@ Configuración por variables de entorno (ver /etc/escudobit/api.env):
   MAX_NEW_PER_DAY=300            altas nuevas en total al día (frena el abuso si INTEGRITY=off)
   INACTIVE_DAYS=90               se borran los móviles que no se conectan en este tiempo
   WG_CMD=wg                      (en pruebas se cambia por un programa falso)
+
+Avisos compartidos entre usuarios (ver escudobit_comunidad.py):
+  COMMUNITY_DB=/var/lib/escudobit/comunidad.json
+  COMMUNITY_THRESHOLD=3          móviles distintos en 24 h para bloquear para todos
+  COMMUNITY_DAYS=15              días que dura un bloqueo
+  WHITELIST_URL=https://kamikazeroot.github.io/escudobit-listas/v1/whitelist.txt
+  AG_URL=http://127.0.0.1:3003   AdGuard Home, para que recargue la lista al momento
+  AG_PASS_FILE=/root/.escudobit-adguard
 """
 
 import base64
@@ -41,6 +49,8 @@ import time
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import escudobit_comunidad as comunidad
 
 
 def env(name, default=""):
@@ -293,6 +303,57 @@ def decode_integrity(token, package, key_path):
 DB = None
 LIMITER = None
 CAP = None
+COMMUNITY = None
+REPORTS_PER_IP = comunidad.Window(60, 3600)      # avisos por IP y hora
+REPORTS_PER_DEVICE = comunidad.Window(50, 86400)  # avisos por móvil y día
+
+
+def whitelist_loop():
+    """Cada 6 horas: lee las webs oficiales (nunca se bloquean) y limpia los avisos caducados."""
+    url = env("WHITELIST_URL", "https://kamikazeroot.github.io/escudobit-listas/v1/whitelist.txt")
+    while True:
+        try:
+            with urllib.request.urlopen(url, timeout=30) as r:
+                official = comunidad.parse_whitelist(r.read().decode("utf-8", "replace"))
+            if len(official) > 50:
+                COMMUNITY.protected.set(official)
+            COMMUNITY.prune()
+        except Exception as e:  # noqa: BLE001
+            print(f"No se pudo leer la lista blanca: {e}", file=sys.stderr, flush=True)
+        time.sleep(6 * 3600)
+
+
+_refresh_lock = threading.Lock()
+_refresh = {"pending": False, "last": 0.0}
+
+
+def refresh_adguard_soon():
+    """Pide a AdGuard que recargue sus listas: enseguida, pero como mucho una vez cada 15 minutos."""
+    with _refresh_lock:
+        if _refresh["pending"]:
+            return
+        _refresh["pending"] = True
+        wait = max(5.0, _refresh["last"] + 15 * 60 - time.time())
+
+    def run():
+        time.sleep(wait)
+        with _refresh_lock:
+            _refresh["pending"] = False
+            _refresh["last"] = time.time()
+        try:
+            with open(env("AG_PASS_FILE", "/root/.escudobit-adguard"), encoding="utf-8") as f:
+                password = f.read().strip()
+            auth = base64.b64encode(f"admin:{password}".encode()).decode()
+            req = urllib.request.Request(
+                env("AG_URL", "http://127.0.0.1:3003") + "/control/filtering/refresh",
+                data=b'{"whitelist":false}',
+                headers={"Authorization": "Basic " + auth, "Content-Type": "application/json"},
+            )
+            urllib.request.urlopen(req, timeout=120).read()
+        except Exception as e:  # noqa: BLE001
+            print(f"AdGuard no recargó la lista de la comunidad: {e}", file=sys.stderr, flush=True)
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -315,24 +376,65 @@ class Handler(BaseHTTPRequestHandler):
         # Caddy pone la IP real en X-Forwarded-For.
         return (self.headers.get("X-Forwarded-For") or self.client_address[0]).split(",")[0].strip()
 
+    def reply_text(self, text):
+        """Texto con ETag: si la app ya tiene esta versión, solo recibe "no ha cambiado" (304)."""
+        body = text.encode()
+        etag = '"' + hashlib.sha256(body).hexdigest()[:20] + '"'
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.end_headers()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("ETag", etag)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read_json(self):
+        """El cuerpo de la petición como diccionario, o None si no es válido."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if length < 0 or length > 16384:
+                return None
+            data = json.loads(self.rfile.read(length) or b"{}")
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
     def do_GET(self):
         if self.path == "/v1/estado":
             return self.reply(200, {"ok": True})
+        if self.path == "/v1/comunidad.txt":
+            return self.reply_text(comunidad.render_app(*COMMUNITY.listed()))
+        if self.path == "/v1/comunidad-adguard.txt":
+            return self.reply_text(comunidad.render_adguard(COMMUNITY.listed()[0]))
         self.reply(404, {"error": "no existe"})
 
+    def report(self):
+        """Aviso de un móvil: una web y/o la huella de un mensaje de estafa (nunca el mensaje)."""
+        if not REPORTS_PER_IP.allow(self.client_ip()):
+            return self.reply(429, {"error": "demasiados avisos"})
+        data = self.read_json()
+        if data is None:
+            return self.reply(400, {"error": "petición no válida"})
+        if comunidad.valid_hex(data.get("id")) and not REPORTS_PER_DEVICE.allow(data["id"]):
+            return self.reply(429, {"error": "demasiados avisos"})
+        code, body, changed = comunidad.handle_report(COMMUNITY, data)
+        if changed:
+            refresh_adguard_soon()
+        self.reply(code, body)
+
     def do_POST(self):
+        if self.path == "/v1/reporte":
+            return self.report()
         if self.path != "/v1/alta":
             return self.reply(404, {"error": "no existe"})
         if not LIMITER.allow(self.client_ip()):
             return self.reply(429, {"error": "demasiadas altas"})
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if length < 0 or length > 16384:
-                return self.reply(400, {"error": "petición no válida"})
-            data = json.loads(self.rfile.read(length) or b"{}")
-            if not isinstance(data, dict):
-                return self.reply(400, {"error": "petición no válida"})
-        except Exception:
+        data = self.read_json()
+        if data is None:
             return self.reply(400, {"error": "petición no válida"})
 
         public_key = data.get("publicKey", "")
@@ -373,11 +475,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global DB, LIMITER, CAP
+    global DB, LIMITER, CAP, COMMUNITY
     DB = PeerDb(env("DB", "/var/lib/escudobit/peers.json"))
     LIMITER = RateLimiter(int(env("RATE_PER_HOUR", "10")))
     CAP = DailyCap(int(env("MAX_NEW_PER_DAY", "300")))
+    COMMUNITY = comunidad.Community(
+        env("COMMUNITY_DB", "/var/lib/escudobit/comunidad.json"),
+        threshold=int(env("COMMUNITY_THRESHOLD", "3")),
+        keep_days=int(env("COMMUNITY_DAYS", "15")),
+    )
     threading.Thread(target=cleanup_loop, daemon=True).start()
+    threading.Thread(target=whitelist_loop, daemon=True).start()
     # Tras reiniciar el servidor, WireGuard arranca vacío: se vuelven a añadir todos los móviles.
     for key, peer in DB.peers.items():
         try:
