@@ -217,7 +217,8 @@ def render_app(domains, prints):
 
 def render_adguard(domains):
     """Lista para AdGuard Home (solo webs)."""
-    return "! Avisos de la comunidad de TuEscudo\n" + "".join(f"||{d}^\n" for d in domains)
+    # La última regla no bloquea nada real (.invalid no existe nunca): AdGuard no guarda listas sin reglas.
+    return "! Avisos de la comunidad de TuEscudo\n" + "".join(f"||{d}^\n" for d in domains) + "||lista-comunidad-tuescudo.invalid^\n"
 
 
 def handle_report(community, data, now=None):

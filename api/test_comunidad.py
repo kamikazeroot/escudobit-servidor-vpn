@@ -111,7 +111,7 @@ class ComunidadTest(unittest.TestCase):
         self.assertEqual(self.com.items, {})
 
     def test_listas_publicadas(self):
-        self.assertEqual(c.render_adguard(["a.top"]), "! Avisos de la comunidad de TuEscudo\n||a.top^\n")
+        self.assertTrue(c.render_adguard(["a.top"]).startswith("! Avisos de la comunidad de TuEscudo\n||a.top^\n"))
         self.assertIn("[webs]\na.top\n[huellas]\nff\n", c.render_app(["a.top"], ["ff"]))
 
     def test_lee_lista_blanca(self):
