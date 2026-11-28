@@ -43,7 +43,7 @@ free -h | head -3
 say "Paquetes (WireGuard, Caddy, Python)"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y wireguard iptables iptables-persistent python3 curl openssl debian-keyring debian-archive-keyring apt-transport-https gnupg
+apt-get install -y wireguard iptables iptables-persistent python3 python3-yaml curl openssl debian-keyring debian-archive-keyring apt-transport-https gnupg
 if ! command -v caddy >/dev/null; then
   curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
   curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
@@ -115,6 +115,8 @@ if [ ! -f /root/.escudobit-adguard ]; then
   rm -f "$JAR"
   echo "$AG_PASS" > /root/.escudobit-adguard && chmod 600 /root/.escudobit-adguard
 fi
+# Listas (anuncios, rastreadores, estafas), DNS cifrado para el escudo de la app y sin registro de consultas.
+python3 "$DIR/api/ajustar_adguard.py"
 
 say "API de alta"
 mkdir -p /opt/escudobit /etc/escudobit /var/lib/escudobit
@@ -165,6 +167,12 @@ $DOMAIN {
     # La IP real del móvil (nunca la que invente quien hace la petición), para el límite de altas.
     handle /v1/* {
         reverse_proxy 127.0.0.1:8080 {
+            header_up X-Forwarded-For {remote_host}
+        }
+    }
+    # DNS cifrado (DoH) para el escudo de la app: así filtra igual con wifi y con datos.
+    handle /dns-query {
+        reverse_proxy 127.0.0.1:$AG_PORT {
             header_up X-Forwarded-For {remote_host}
         }
     }
