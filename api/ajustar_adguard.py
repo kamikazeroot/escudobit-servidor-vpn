@@ -23,7 +23,7 @@ FILTERS = [
 ]
 USER_RULES = [
     "||fundingchoicesmessages.google.com^",
-    "||adjust.com^",  # rastreador de campañas (HaGeZi lo deja pasar; NextDNS lo bloquea)
+    "||adjust.com^$important",  # $important gana a las excepciones de las listas; rastreador de campañas (HaGeZi lo deja pasar; NextDNS lo bloquea)
 ]
 
 
