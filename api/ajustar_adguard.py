@@ -10,6 +10,8 @@
 
 Uso: sudo python3 ajustar_adguard.py [/opt/AdGuardHome/AdGuardHome.yaml]
 """
+import glob
+import os
 import subprocess
 import sys
 
@@ -31,7 +33,30 @@ USER_RULES = [
 ]
 
 
-def adjust(cfg):
+# DNS privado de Android (DNS sobre TLS, puerto 853): con él, el filtrado vale para todo el móvil.
+# Se usa el certificado que ya saca y renueva Caddy para cada nombre.
+CADDY_CERTS = "/var/lib/caddy/.local/share/caddy/certificates/*/{name}/{name}.{ext}"
+
+
+def dot_settings(names):
+    """Ajustes de DNS sobre TLS para el primer nombre que tenga certificado de Caddy (o None)."""
+    for name in names:
+        crt = glob.glob(CADDY_CERTS.format(name=name, ext="crt"))
+        key = glob.glob(CADDY_CERTS.format(name=name, ext="key"))
+        if crt and key:
+            return {"enabled": True, "server_name": name, "force_https": False, "port_https": 0,
+                    "port_dns_over_tls": 853, "port_dns_over_quic": 0, "port_dnscrypt": 0,
+                    "certificate_chain": "", "private_key": "", "certificate_path": crt[0], "private_key_path": key[0]}
+    return None
+
+
+def private_ip():
+    """Dirección privada de la máquina en la red de Oracle (por donde llega lo de internet)."""
+    out = subprocess.run(["ip", "-4", "route", "get", "1.1.1.1"], capture_output=True, text=True).stdout.split()
+    return out[out.index("src") + 1] if "src" in out else None
+
+
+def adjust(cfg, dot=None, bind_ip=None):
     """Cambia la configuración en memoria (función pura, sin tocar el disco)."""
     dns = cfg.setdefault("dns", {})
     dns["anonymize_client_ip"] = True
@@ -61,6 +86,14 @@ def adjust(cfg):
             next_id += 1
     cfg["filters"] = filters
 
+    if dot:
+        cfg.setdefault("tls", {}).update(dot)
+        # Para que el DNS privado llegue desde internet, AdGuard escucha también en la IP privada.
+        # El DNS normal (53) en esa IP lo sigue rechazando el cortafuegos: solo se abre el 853.
+        hosts = dns.setdefault("bind_hosts", [])
+        if bind_ip and bind_ip not in hosts:
+            hosts.append(bind_ip)
+
     rules = cfg.get("user_rules") or []
     for r in USER_RULES:
         if r not in rules:
@@ -74,7 +107,9 @@ def main():
     with open(path, encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
     subprocess.run(["systemctl", "stop", "AdGuardHome"], check=False)
-    adjust(cfg)
+    # Nombres para el DNS privado, del preferido al de reserva (sslip.io siempre tiene certificado).
+    names = [n for n in os.environ.get("DOT_NAMES", "dns.tuescudo.es 143-47-37-31.sslip.io").split() if n]
+    adjust(cfg, dot_settings(names), private_ip())
     with open(path, "w", encoding="utf-8") as f:
         yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
     subprocess.run(["systemctl", "start", "AdGuardHome"], check=True)
